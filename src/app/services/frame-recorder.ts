@@ -54,20 +54,56 @@ export interface RecorderStats {
 }
 
 interface CodecChoice {
-  codec: string;
+  /** The codec string for a given picture size and rate - bigger pictures need a higher codec level. */
+  codec: (width: number, height: number, fps: number) => string;
   mediabunnyCodec: VideoCodec;
   container: 'mp4' | 'webm';
   extra: Partial<VideoEncoderConfig>;
 }
 
+/** H.264 levels from 4.2 up: [level byte, max macroblocks per frame, max macroblocks per second]. */
+const AVC_LEVELS: [string, number, number][] = [
+  ['2A', 8_704, 522_240], // 4.2: 1080p60
+  ['32', 22_080, 589_824], // 5.0
+  ['33', 36_864, 983_040], // 5.1: 4K30
+  ['34', 36_864, 2_073_600], // 5.2: 4K60
+];
+
+/** The lowest level (but at least 4.2) whose limits cover this picture size and frame rate. */
+export function avcLevel(width: number, height: number, fps: number): string {
+  const macroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const perSecond = macroblocks * Math.round(fps);
+  const level = AVC_LEVELS.find(([, maxFrame, maxRate]) => macroblocks <= maxFrame && perSecond <= maxRate);
+  return (level ?? AVC_LEVELS[AVC_LEVELS.length - 1])[0];
+}
+
+function vp9Level(width: number, height: number, fps: number): string {
+  if (width * height <= 1920 * 1088) return '10';
+  return fps > 45 ? '51' : '50';
+}
+
+/** Video bits per second for a picture size and frame rate. Above 720p the resolution is chosen
+ *  for fine detail (e.g. tracking markers), so each pixel gets more bits there. */
+export function targetBitrate(width: number, height: number, fps: number): number {
+  const pixels = width * height;
+  // ~1.5x at 60 fps: twice the frames, but consecutive frames are more alike.
+  const rateFactor = fps > 45 ? 1.5 : 1;
+  const per1080p = pixels > 1280 * 720 ? 10e6 : 6e6;
+  return Math.round(Math.min(50e6, Math.max(2e6, per1080p * rateFactor * (pixels / (1920 * 1080)))));
+}
+
 /** In order of preference: H.264 in MP4 plays everywhere (phone galleries included); VP9/VP8 in
  *  WebM cover browsers whose encoder lacks H.264. */
 const CODEC_CHOICES: CodecChoice[] = [
-  { codec: 'avc1.64002A', mediabunnyCodec: 'avc', container: 'mp4', extra: { avc: { format: 'avc' } } },
-  { codec: 'avc1.4D002A', mediabunnyCodec: 'avc', container: 'mp4', extra: { avc: { format: 'avc' } } },
-  { codec: 'avc1.42E02A', mediabunnyCodec: 'avc', container: 'mp4', extra: { avc: { format: 'avc' } } },
-  { codec: 'vp09.00.10.08', mediabunnyCodec: 'vp9', container: 'webm', extra: {} },
-  { codec: 'vp8', mediabunnyCodec: 'vp8', container: 'webm', extra: {} },
+  // H.264 High, Main and Constrained Baseline profile.
+  ...['6400', '4D00', '42E0'].map((profile): CodecChoice => ({
+    codec: (width, height, fps) => `avc1.${profile}${avcLevel(width, height, fps)}`,
+    mediabunnyCodec: 'avc',
+    container: 'mp4',
+    extra: { avc: { format: 'avc' } },
+  })),
+  { codec: (width, height, fps) => `vp09.00.${vp9Level(width, height, fps)}.08`, mediabunnyCodec: 'vp9', container: 'webm', extra: {} },
+  { codec: () => 'vp8', mediabunnyCodec: 'vp8', container: 'webm', extra: {} },
 ];
 
 /** Frames older than this are dropped from the in-memory buffer (always from a keyframe boundary). */
@@ -143,6 +179,7 @@ export class FrameRecorder {
   private reader: ReadableStreamDefaultReader<VideoFrame> | null = null;
   private encoder: VideoEncoder | null = null;
   private codec: CodecChoice | null = null;
+  private codecString = '';
   private decoderConfig: VideoDecoderConfig | null = null;
   private packets: BufferedPacket[] = [];
   private baseEpochMs: number | null = null;
@@ -241,7 +278,7 @@ export class FrameRecorder {
         endShortMs: windowEndEpoch - selected[selected.length - 1].epochMs,
         waitedForEndMs,
         remuxMs: performance.now() - remuxStart,
-        codec: codec.codec,
+        codec: this.codecString,
         size: this.frameSize,
         fps: this.frameRate,
       },
@@ -256,7 +293,7 @@ export class FrameRecorder {
     const last = this.packets[this.packets.length - 1];
     return {
       timing: this.timingSource,
-      codec: this.codec?.codec ?? '',
+      codec: this.codecString,
       size: this.frameSize,
       fps: this.frameRate,
       framesIn: this.framesIn,
@@ -363,13 +400,10 @@ export class FrameRecorder {
     const width = firstFrame.displayWidth;
     const height = firstFrame.displayHeight;
     this.frameSize = `${width}x${height}`;
-    // Scaled by picture size, and by ~1.5x at 60 fps (twice the frames, but consecutive frames are
-    // more alike, so it doesn't need twice the bits).
-    const rateFactor = this.frameRate > 45 ? 1.5 : 1;
-    const bitrate = Math.round(Math.min(14e6, Math.max(2e6, 6e6 * rateFactor * ((width * height) / (1920 * 1080)))));
+    const bitrate = targetBitrate(width, height, this.frameRate);
     for (const choice of CODEC_CHOICES) {
       const config: VideoEncoderConfig = {
-        codec: choice.codec,
+        codec: choice.codec(width, height, this.frameRate),
         width,
         height,
         bitrate,
@@ -391,6 +425,7 @@ export class FrameRecorder {
         encoder.configure(config);
         this.encoder = encoder;
         this.codec = choice;
+        this.codecString = config.codec;
         this.mimeType = choice.container === 'mp4' ? 'video/mp4' : 'video/webm';
         return true;
       } catch {

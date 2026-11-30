@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { SettingsService } from './settings.service';
+import { SettingsService, VIDEO_SIZES } from './settings.service';
 
 export type CameraPreference = { mode: 'default' } | { mode: 'front' } | { mode: 'device'; deviceId: string };
 
@@ -87,20 +87,34 @@ export class CameraService {
   private async open(preference: CameraPreference, withAudio: boolean): Promise<MediaStream> {
     const base = this.videoBase(preference);
     const fps = this.settingsService.settings().frameRate;
-    // 720p is enough detail for form review and the most phones reliably offer at 60 fps. With ideal
-    // (soft) constraints the browser may settle for a 30 fps format that happens to match 720p best,
-    // so a 60 fps request first tries a hard "at least 50 fps" - any resolution that can do it wins -
-    // and only falls back to the soft request if no format qualifies.
-    const attempts: MediaTrackConstraints[] = [];
+    const resolution = this.settingsService.settings().videoResolution;
+    const size = VIDEO_SIZES[resolution] ?? VIDEO_SIZES['720p'];
+    const sized: MediaTrackConstraints = { ...base, width: { ideal: size.width }, height: { ideal: size.height } };
+    // With ideal (soft) constraints the browser may settle for a 30 fps format that happens to match
+    // the size best, so a 60 fps request first tries a hard "at least 50 fps". At 720p (enough for
+    // form review) any size that can do it wins. A higher resolution is chosen for its detail, so
+    // there the 50+ fps format only counts if it is at least that big - otherwise the soft request
+    // decides, which favours the resolution.
+    const attempts: { video: MediaTrackConstraints; minLongSide: number }[] = [];
     if (fps > 45) {
-      attempts.push({ ...base, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { min: 50, ideal: fps } });
+      const minLongSide = size.width > VIDEO_SIZES['720p'].width ? size.width : 0;
+      attempts.push({ video: { ...sized, frameRate: { min: 50, ideal: fps } }, minLongSide });
     }
-    attempts.push({ ...base, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: fps } });
+    attempts.push({ video: { ...sized, frameRate: { ideal: fps } }, minLongSide: 0 });
 
     let stream: MediaStream | null = null;
-    for (const video of attempts) {
+    for (const { video, minLongSide } of attempts) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video, audio: withAudio });
+        const candidate = await navigator.mediaDevices.getUserMedia({ video, audio: withAudio });
+        if (minLongSide > 0) {
+          const granted = candidate.getVideoTracks()[0]?.getSettings();
+          // The longer side, since a phone held upright reports width and height swapped.
+          if (Math.max(granted?.width ?? 0, granted?.height ?? 0) < minLongSide) {
+            candidate.getTracks().forEach((track) => track.stop());
+            continue;
+          }
+        }
+        stream = candidate;
         break;
       } catch (err) {
         if ((err as { name?: string })?.name !== 'OverconstrainedError') throw err;
@@ -125,6 +139,7 @@ export class CameraService {
       [640, 480],
       [1280, 720],
       [1920, 1080],
+      [3840, 2160],
     ];
     let capabilities = 'unknown';
     const rows: FrameRateProbe['rows'] = [];

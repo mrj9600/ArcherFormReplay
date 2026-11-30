@@ -148,7 +148,7 @@ export class Record implements OnInit {
     rows.push({
       key: 'Camera granted',
       value: trackSettings
-        ? `${trackSettings.width ?? '?'}x${trackSettings.height ?? '?'} @${trackSettings.frameRate !== undefined ? num(trackSettings.frameRate, 1) : '?'}fps (asked ${this.settings.settings().frameRate}fps, 1280x720)`
+        ? `${trackSettings.width ?? '?'}x${trackSettings.height ?? '?'} @${trackSettings.frameRate !== undefined ? num(trackSettings.frameRate, 1) : '?'}fps (asked ${this.settings.settings().frameRate}fps, ${this.settings.settings().videoResolution})`
         : 'no camera',
     });
     if (stats) {

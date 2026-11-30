@@ -1,7 +1,7 @@
 import { Component, DestroyRef, ElementRef, OnInit, effect, inject, signal, viewChild } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
-import { AUTO_RETURN_MANUAL, SettingsService } from '../../services/settings.service';
+import { AUTO_RETURN_MANUAL, SettingsService, VideoResolution } from '../../services/settings.service';
 import { SoundTriggerService } from '../../services/sound-trigger.service';
 import { CameraService, FrameRateProbe } from '../../services/camera.service';
 import { APP_VERSION } from '../../version';
@@ -105,6 +105,10 @@ export class Settings implements OnInit {
     } finally {
       this.probeRunning.set(false);
     }
+  }
+
+  protected onResolutionChange(event: Event): void {
+    this.settingsService.update({ videoResolution: (event.target as HTMLSelectElement).value as VideoResolution });
   }
 
   protected onFrameRateChange(event: Event): void {

@@ -1,7 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { pickSupportedMimeType } from './media-format';
 import { trimClip } from './clip-trimmer';
-import { FrameRecorder, RecorderStats, TimingSource } from './frame-recorder';
+import { FrameRecorder, RecorderStats, TimingSource, targetBitrate } from './frame-recorder';
 import type { ClipDebug } from './session-protocol';
 import { SettingsService } from './settings.service';
 import { epochNow } from './time';
@@ -153,7 +153,13 @@ export class RollingBufferRecorderService {
     // the real moment as soon as the recorder reports it.
     this.recordingStartedAt = epochNow();
 
-    const options = this.mimeType ? { mimeType: this.mimeType } : undefined;
+    const options: MediaRecorderOptions = {};
+    if (this.mimeType) options.mimeType = this.mimeType;
+    // Left to itself the browser picks a bitrate that smears the detail of a high resolution.
+    const track = stream.getVideoTracks()[0]?.getSettings();
+    if (track?.width && track.height) {
+      options.videoBitsPerSecond = targetBitrate(track.width, track.height, track.frameRate || 30);
+    }
     const recorder = new MediaRecorder(stream, options);
     this.recorder = recorder;
     recorder.onstart = () => {

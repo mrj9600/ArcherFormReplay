@@ -123,6 +123,24 @@
   </div>
 
   <div class="setting">
+    <label for="resolution">
+      <mat-icon>high_quality</mat-icon>
+      Camera resolution
+    </label>
+    <select id="resolution" (change)="onResolutionChange($event)">
+      <option value="720p" [selected]="settingsService.settings().videoResolution === '720p'">720p</option>
+      <option value="1080p" [selected]="settingsService.settings().videoResolution === '1080p'">1080p (if the camera supports it)</option>
+      <option value="4k" [selected]="settingsService.settings().videoResolution === '4k'">4K (if the camera supports it)</option>
+    </select>
+    <p class="hint">
+      This device only; takes effect the next time Record opens. Higher resolutions show finer
+      detail, but make much bigger clips that take longer to send and work the phone harder. Above
+      720p, resolution wins over 60 fps if the camera can't do both. The size actually granted is
+      shown under Timing debug on Record.
+    </p>
+  </div>
+
+  <div class="setting">
     <label for="frameRate">
       <mat-icon>speed</mat-icon>
       Camera frame rate

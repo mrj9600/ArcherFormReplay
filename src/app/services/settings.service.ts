@@ -1,5 +1,14 @@
 import { Injectable, signal } from '@angular/core';
 
+export type VideoResolution = '720p' | '1080p' | '4k';
+
+/** The picture size asked of the camera for each resolution choice (landscape - the browser turns it for portrait). */
+export const VIDEO_SIZES: Record<VideoResolution, { width: number; height: number }> = {
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+  '4k': { width: 3840, height: 2160 },
+};
+
 export interface AppSettings {
   preRollSeconds: number;
   postRollSeconds: number;
@@ -19,10 +28,12 @@ export interface AppSettings {
   videoTimingOffsetMs: number;
   /** Local to this device: the frame rate asked of the camera (30 or 60) - best effort, the browser reports what it actually granted. */
   frameRate: number;
+  /** Local to this device: the resolution asked of the camera - best effort, like frameRate. */
+  videoResolution: VideoResolution;
 }
 
 /** Settings that describe this device's own hardware and are never overwritten by the master's. */
-export const DEVICE_LOCAL_SETTINGS = ['preciseCapture', 'videoTimingOffsetMs', 'frameRate'] as const;
+export const DEVICE_LOCAL_SETTINGS = ['preciseCapture', 'videoTimingOffsetMs', 'frameRate', 'videoResolution'] as const;
 
 export const AUTO_RETURN_MANUAL = -1;
 
@@ -36,6 +47,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   preciseCapture: true,
   videoTimingOffsetMs: 0,
   frameRate: 30,
+  videoResolution: '720p',
 };
 
 const STORAGE_KEY = 'archer-form-replay.settings';
